@@ -1,0 +1,12 @@
+
+Premier League:
+  football:
+    hfa_global: 62
+    hfa_team_scale: 28
+    half_life_days: 180
+
+Default:
+  football:
+    hfa_global: 60
+    hfa_team_scale: 25
+    half_life_days: 240

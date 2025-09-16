@@ -1,0 +1,77 @@
+
+name: EPL Daily Predictions + Email + ROI + Webhook
+
+on:
+  schedule:
+    - cron: '0 7 * * *'  # Daily at 07:00 UTC
+  workflow_dispatch: {}
+
+jobs:
+  epl:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps
+        run: |
+          pip install --no-cache-dir -r requirements.txt
+          pip install understat aiohttp matplotlib PyYAML requests
+
+      - name: Build EPL history (Understat + odds)
+        run: |
+          python -m sports_predictor build-epl --seasons 2022 2023 2024 --include_odds --out data/football_history.csv
+
+      - name: Train model
+        run: |
+          python -m sports_predictor train --sport football --data data/football_history.csv
+
+      - name: Fetch fixtures (3 weeks)
+        env:
+          FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
+        run: |
+          python -m sports_predictor fetch-fixtures --out data/football_fixtures.csv
+
+      - name: Predict
+        run: |
+          python -m sports_predictor predict --sport football --history data/football_history.csv --fixtures data/football_fixtures.csv --out out_premierleague.csv
+
+      - name: ROI / Edge report
+        run: |
+          python scripts/roi_report.py --preds out_premierleague.csv --outdir reports --top_n 5
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: epl_daily_outputs
+          path: |
+            out_premierleague.csv
+            reports/edges.csv
+            reports/summary.txt
+
+      - name: Email predictions CSV via SMTP
+        if: ${{ secrets.SMTP_HOST != '' && secrets.SMTP_PORT != '' && secrets.SMTP_USER != '' && secrets.SMTP_PASS != '' && secrets.TO_EMAIL != '' && secrets.FROM_EMAIL != '' }}
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          TO_EMAIL: ${{ secrets.TO_EMAIL }}
+          FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
+          SUBJECT: "Daily EPL predictions (CSV)"
+        run: |
+          python scripts/send_email.py --host "$SMTP_HOST" --port "$SMTP_PORT" --user "$SMTP_USER" --password "$SMTP_PASS" \
+            --from_addr "$FROM_EMAIL" --to_addr "$TO_EMAIL" --subject "$SUBJECT" \
+            --body "Attached: out_premierleague.csv" --attach out_premierleague.csv
+
+      - name: Post summary to Slack/Discord webhook
+        if: ${{ secrets.WEBHOOK_URL != '' }}
+        env:
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+        run: |
+          python scripts/post_webhook.py --webhook_url "$WEBHOOK_URL" --summary_file reports/summary.txt
